@@ -1,3 +1,8 @@
 .venv/
 __pycache__/
 node_modules
+
+# Agent short-term memory (session-scoped)
+agent/memory/stm/*
+!agent/memory/stm/README.md
+!agent/memory/stm/_template.md
