@@ -5,6 +5,7 @@ import asyncio
 import sys
 
 import anthropic
+from dotenv import load_dotenv
 
 from .executor import run_dag, synthesize
 from .models import MODELS
@@ -33,6 +34,7 @@ async def main() -> int:
     if not prompt:
         parser.error("no prompt given")
 
+    load_dotenv()  # pick up keys from .env; real env vars take precedence
     client = anthropic.AsyncAnthropic()
     router = JevRouter()
     if router.unavailable_reason:

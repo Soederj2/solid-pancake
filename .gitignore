@@ -6,3 +6,6 @@ node_modules
 agent/memory/stm/*
 !agent/memory/stm/README.md
 !agent/memory/stm/_template.md
+
+# Secrets
+.env

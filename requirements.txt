@@ -1,2 +1,3 @@
 anthropic
 typesafe-sdk
+python-dotenv
