@@ -65,3 +65,38 @@ EFFORTS: dict[str, str] = {
 
 PLANNER_MODEL = DEFAULT_MODEL
 SYNTHESIS_MODEL = DEFAULT_MODEL
+JUDGE_MODEL = "claude-haiku-5-5"  # output guardrail; cheap on purpose
+
+# Models with no server-side refusal fallback.
+NO_FALLBACK_MODELS = {"claude-haiku-5-5"}
+
+
+@dataclass(frozen=True)
+class Price:
+    """USD per million tokens. Cache writes are billed at 1.25x input (5-minute TTL)."""
+
+    input: float
+    output: float
+    cache_read: float
+    long_context: tuple[int, float, float] | None = None  # (threshold, input, output) above threshold
+
+    def cost(self, input_tokens: int, output_tokens: int, cache_read: int = 0, cache_write: int = 0) -> float:
+        rate_in, rate_out = self.input, self.output
+        if self.long_context and input_tokens + cache_read + cache_write > self.long_context[0]:
+            _, rate_in, rate_out = self.long_context
+        return (
+            input_tokens * rate_in
+            + cache_write * rate_in * 1.25
+            + cache_read * self.cache_read
+            + output_tokens * rate_out
+        ) / 1_000_000
+
+
+# Anthropic first-party list prices as of 2026-10. Covers every model this package can call,
+# whether or not it is in MODELS. Haiku cache-read rate is assumed at 0.1x input.
+PRICING: dict[str, Price] = {
+    "claude-haiku-5-5": Price(0.10, 0.50, 0.01, long_context=(100_000, 0.50, 2.50)),
+    "claude-sonnet-5-5": Price(2.00, 10.00, 0.20),
+    "claude-opus-5-5": Price(4.00, 20.00, 0.20),
+    "claude-fable-5-1": Price(10.00, 50.00, 0.25),
+}

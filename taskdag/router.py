@@ -1,6 +1,7 @@
 import asyncio
 import os
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 
 from .models import EFFORTS, MODELS, Plan, Subtask
 
@@ -11,7 +12,8 @@ class Route:
     effort: str
     confidence: float | None = None
     probabilities: dict[str, float] | None = None
-    source: str = "jev"
+    source: str = "jev"  # "jev" | "default" (Jev unavailable) | "jev-error"
+    latency_s: float | None = None
 
 
 DEFAULT_ROUTE = Route("sonnet", "medium", source="default")
@@ -59,17 +61,20 @@ class JevRouter:
             "subtask": task.description,
             "num_dependencies": len(task.depends_on),
         }
+        start = time.monotonic()
         try:
             answers = client.system_one(state=state, questions=questions).answers
         except Exception as e:  # Never let routing failure sink the run.
             print(f"  ! Jev routing failed for {task.id} ({e}); using default route")
-            return DEFAULT_ROUTE
+            return replace(DEFAULT_ROUTE, source="jev-error")
+        latency = round(time.monotonic() - start, 3)
         model, effort = answers["model"], answers["effort"]
         if model.choice not in MODELS or effort.choice not in EFFORTS:
-            return DEFAULT_ROUTE
+            return replace(DEFAULT_ROUTE, source="jev-error", latency_s=latency)
         return Route(
             model_key=model.choice,
             effort=effort.choice,
             confidence=getattr(model, "confidence", None),
             probabilities=getattr(model, "probabilities", None),
+            latency_s=latency,
         )

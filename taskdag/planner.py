@@ -1,8 +1,8 @@
 from graphlib import CycleError, TopologicalSorter
 
-import anthropic
-
+from .guardrails import record
 from .models import PLANNER_MODEL, Plan
+from .runtime import Gateway
 
 SYSTEM = """You decompose a user's request into a small DAG of subtasks for independent workers.
 
@@ -12,24 +12,24 @@ SYSTEM = """You decompose a user's request into a small DAG of subtasks for inde
 - Do not add a final "combine everything" step; synthesis happens automatically afterward."""
 
 
-async def make_plan(client: anthropic.AsyncAnthropic, prompt: str) -> Plan:
-    response = await client.messages.parse(
-        model=PLANNER_MODEL,
-        max_tokens=16000,
-        output_config={"effort": "high"},
-        system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-        output_format=Plan,
+async def make_plan(gw: Gateway, prompt: str) -> Plan:
+    plan = await gw.parse(
+        Plan, purpose="planner", model=PLANNER_MODEL, effort="high", system=SYSTEM, user=prompt
     )
-    if response.stop_reason == "refusal":
-        raise RuntimeError("Planner refused the request.")
-    plan = response.parsed_output
-    validate(plan)
+    try:
+        validate(plan, gw.config.max_subtasks)
+    except ValueError as e:
+        record(gw.tracer, "plan-structure", "plan", False, str(e))
+    record(gw.tracer, "plan-structure", "plan", True)
     return plan
 
 
-def validate(plan: Plan) -> list[str]:
-    """Check ids are unique, dependencies exist, and there are no cycles. Returns a topological order."""
+def validate(plan: Plan, max_subtasks: int | None = None) -> list[str]:
+    """Check size, unique ids, known dependencies, and no cycles. Returns a topological order."""
+    if not plan.subtasks:
+        raise ValueError("Plan has no subtasks")
+    if max_subtasks and len(plan.subtasks) > max_subtasks:
+        raise ValueError(f"Plan has {len(plan.subtasks)} subtasks; the limit is {max_subtasks}")
     ids = [t.id for t in plan.subtasks]
     if len(ids) != len(set(ids)):
         raise ValueError(f"Duplicate subtask ids: {ids}")

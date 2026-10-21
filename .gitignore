@@ -9,3 +9,6 @@ agent/memory/stm/*
 
 # Secrets
 .env
+
+# taskdag traces
+runs/

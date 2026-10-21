@@ -1,16 +1,24 @@
 import asyncio
+import time
 from dataclasses import dataclass
 
 import anthropic
 
-from .models import MODELS, SYNTHESIS_MODEL, Plan, Subtask
+from .guardrails import JUDGE_SYSTEM, check_no_secrets, check_output, judge_input_bound
+from .models import JUDGE_MODEL, MODELS, PRICING, SYNTHESIS_MODEL, Plan, Subtask
 from .planner import validate
 from .router import Route
+from .runtime import Abort, CallFailed, Config, Gateway, estimate_tokens
 
 WORKER_SYSTEM = (
     "You are one worker in a larger pipeline. Complete only the subtask you are given, "
     "using the upstream results provided. Return just the result, without preamble."
 )
+SYNTH_SYSTEM = (
+    "Combine the subtask results into one complete answer to the user's original request. "
+    "If any subtask failed or was skipped, say what is missing."
+)
+UPSTREAM_OVERHEAD_TOKENS = 200  # tags, ids, and short error strings around each upstream result
 
 
 @dataclass
@@ -19,29 +27,7 @@ class Result:
     status: str  # "ok" | "failed" | "skipped"
     output: str
     model: str | None = None
-
-
-async def call_claude(client: anthropic.AsyncAnthropic, model: str, effort: str, system: str, user: str) -> str:
-    kwargs = dict(
-        model=model,
-        max_tokens=64000,
-        output_config={"effort": effort},
-        system=system,
-        messages=[{"role": "user", "content": user}],
-    )
-    if model == MODELS["haiku"].id:
-        stream = client.messages.stream(**kwargs)  # Haiku has no server-side refusal fallback.
-    else:
-        stream = client.beta.messages.stream(
-            **kwargs, betas=["server-side-fallback-2026-07-01"], fallbacks="default"
-        )
-    async with stream as s:
-        message = await s.get_final_message()
-    if message.stop_reason == "refusal":
-        raise RuntimeError("model refused")
-    if message.stop_reason == "max_tokens":
-        raise RuntimeError("output truncated at max_tokens")
-    return "".join(b.text for b in message.content if b.type == "text")
+    output_tokens: int = 0
 
 
 def build_worker_prompt(goal: str, task: Subtask, upstream: dict[str, str]) -> str:
@@ -51,47 +37,110 @@ def build_worker_prompt(goal: str, task: Subtask, upstream: dict[str, str]) -> s
     return "\n\n".join(parts)
 
 
-async def run_dag(
-    client: anthropic.AsyncAnthropic, plan: Plan, routes: dict[str, Route], concurrency: int = 4
-) -> dict[str, Result]:
+def worker_input_bound(goal: str, task: Subtask, upstream_tokens: list[int]) -> int:
+    base = estimate_tokens(WORKER_SYSTEM + build_worker_prompt(goal, task, {}))
+    return base + sum(t + UPSTREAM_OVERHEAD_TOKENS for t in upstream_tokens)
+
+
+def synthesis_input_bound(prompt: str, result_tokens: list[int]) -> int:
+    return estimate_tokens(SYNTH_SYSTEM + prompt) + sum(t + UPSTREAM_OVERHEAD_TOKENS for t in result_tokens)
+
+
+def worst_case(plan: Plan, routes: dict[str, Route], prompt: str, config: Config) -> dict[str, float]:
+    """Upper bound on what executing this plan can cost, using the same bounds the gateway reserves."""
+    cap = config.max_output_tokens
+    costs: dict[str, float] = {}
+    for task in plan.subtasks:
+        model = MODELS[routes[task.id].model_key].id
+        inp = worker_input_bound(plan.goal, task, [cap] * len(task.depends_on))
+        costs[f"subtask:{task.id}"] = PRICING[model].cost(inp, cap)
+        if config.judge_outputs:
+            costs[f"judge:{task.id}"] = PRICING[JUDGE_MODEL].cost(
+                judge_input_bound(plan.goal, task, cap), config.judge_max_tokens
+            )
+    inp = synthesis_input_bound(prompt, [cap] * len(plan.subtasks))
+    costs["synthesis"] = PRICING[SYNTHESIS_MODEL].cost(inp, cap)
+    return costs
+
+
+async def run_dag(gw: Gateway, plan: Plan, routes: dict[str, Route]) -> dict[str, Result]:
     order = validate(plan)
     by_id = {t.id: t for t in plan.subtasks}
-    limit = asyncio.Semaphore(concurrency)
+    limit = asyncio.Semaphore(gw.config.concurrency)
     jobs: dict[str, asyncio.Task[Result]] = {}
+
+    def finish(result: Result, task: Subtask, started: float, error: str | None = None) -> Result:
+        gw.tracer.event(
+            "task_end",
+            task_id=task.id,
+            status=result.status,
+            model=result.model,
+            effort=routes[task.id].effort,
+            latency_s=round(time.monotonic() - started, 3),
+            output=result.output if result.status == "ok" else None,
+            error=error,
+        )
+        return result
 
     async def run(task: Subtask) -> Result:
         deps = [await jobs[d] for d in task.depends_on]
+        started = time.monotonic()
         if any(d.status != "ok" for d in deps):
             print(f"  - {task.id}: skipped (upstream failed)")
-            return Result(task.id, "skipped", "")
+            return finish(Result(task.id, "skipped", ""), task, started)
         route = routes[task.id]
         model = MODELS[route.model_key].id
-        prompt = build_worker_prompt(plan.goal, task, {d.task_id: d.output for d in deps})
         async with limit:
             print(f"  > {task.id}: running on {model} (effort={route.effort})")
             try:
-                output = await call_claude(client, model, route.effort, WORKER_SYSTEM, prompt)
-            except (anthropic.APIError, RuntimeError) as e:
+                output, output_tokens = await gw.text(
+                    purpose="subtask",
+                    task_id=task.id,
+                    model=model,
+                    effort=route.effort,
+                    system=WORKER_SYSTEM,
+                    user=build_worker_prompt(plan.goal, task, {d.task_id: d.output for d in deps}),
+                    input_bound_tokens=worker_input_bound(plan.goal, task, [d.output_tokens for d in deps]),
+                )
+            except (anthropic.APIError, CallFailed) as e:
                 print(f"  x {task.id}: failed ({e})")
-                return Result(task.id, "failed", str(e), model)
+                return finish(Result(task.id, "failed", str(e), model), task, started, str(e))
+            check_no_secrets(gw.tracer, output, f"subtask {task.id} output")
+            if gw.config.judge_outputs:
+                await check_output(gw, plan.goal, task, output, output_tokens)
         print(f"  ✓ {task.id}: done")
-        return Result(task.id, "ok", output, model)
+        return finish(Result(task.id, "ok", output, model, output_tokens), task, started)
 
-    # Create in topological order so every dependency's job exists before anything awaits it.
-    for task_id in order:
-        jobs[task_id] = asyncio.create_task(run(by_id[task_id]))
-    return {task_id: await job for task_id, job in jobs.items()}
+    try:
+        # TaskGroup cancels every other subtask the moment one raises an Abort.
+        async with asyncio.TaskGroup() as group:
+            for task_id in order:  # topological order: dependencies' jobs exist before anything awaits them
+                jobs[task_id] = group.create_task(run(by_id[task_id]))
+    except ExceptionGroup as group_error:
+        raise first_abort(group_error) or group_error
+    return {task_id: job.result() for task_id, job in jobs.items()}
 
 
-async def synthesize(client: anthropic.AsyncAnthropic, prompt: str, plan: Plan, results: dict[str, Result]) -> str:
+def first_abort(group: ExceptionGroup) -> Abort | None:
+    for error in group.exceptions:
+        if isinstance(error, ExceptionGroup):
+            if found := first_abort(error):
+                return found
+        elif isinstance(error, Abort):
+            return error
+    return None
+
+
+async def synthesize(gw: Gateway, prompt: str, results: dict[str, Result]) -> str:
     sections = "\n\n".join(
         f'<result id="{r.task_id}" status="{r.status}">\n{r.output}\n</result>' for r in results.values()
     )
-    return await call_claude(
-        client,
-        SYNTHESIS_MODEL,
-        "medium",
-        "Combine the subtask results into one complete answer to the user's original request. "
-        "If any subtask failed or was skipped, say what is missing.",
-        f"Original request:\n{prompt}\n\nSubtask results:\n{sections}",
+    answer, _ = await gw.text(
+        purpose="synthesis",
+        model=SYNTHESIS_MODEL,
+        effort="medium",
+        system=SYNTH_SYSTEM,
+        user=f"Original request:\n{prompt}\n\nSubtask results:\n{sections}",
+        input_bound_tokens=synthesis_input_bound(prompt, [r.output_tokens for r in results.values()]),
     )
+    return answer
