@@ -1,4 +1,4 @@
-# solid-pancake
+# solid-pancake-ai
 
 A playground for AI agent experiments. It contains two things:
 
