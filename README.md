@@ -5,6 +5,23 @@ A playground for AI agent experiments. It contains two things:
 - **`taskdag`**: a CLI that splits a prompt into a DAG of subtasks, routes each subtask to the cheapest Claude model that can handle it, runs them in parallel under a hard budget cap, and synthesizes one answer.
 - **`agent/`**: a plain-Markdown framework for agent roles, skills, workflows, and memory (short-term, long-term, episodic) that any coding agent can follow. It starts at [`AGENTS.md`](AGENTS.md).
 
+## Why I built this
+
+It started with a simple question: does every prompt really need the biggest, most expensive model? Most requests mix hard parts with easy ones, so I wanted to break a prompt into pieces and send each piece to the cheapest model that could handle it.
+
+That question led to the next one. Once a single prompt fans out into a dozen or more model calls, what stops one run from quietly burning through my API budget? So taskdag adds up the worst case before it runs anything, and refuses to start if that's over the cap.
+
+Then I wanted agents that remember. An agent forgets everything when a session ends, so I borrowed the way human memory is usually described and rebuilt it out of plain Markdown files:
+
+- **Working memory** (`stm/`) is a scratchpad for the task at hand: messy, short-lived, and cleared at the end of the session.
+- **Long-term memory** (`ltm/`) holds durable facts and lessons, one per file.
+- **Episodic memory** (`episodic/`) is a dated diary of what happened, for "what did we try last time?"
+- **Consolidation** happens at shutdown. Like sleep sorting the day's experiences, the agent decides which notes are worth keeping and promotes only those to long-term memory. Wrong memories get pruned.
+
+Storing memories turned out to be the easy part; finding the right one is the hard part. People don't scan everything they know. A cue like a smell or a name pulls up the matching memories. So I applied the same idea with indexing: every memory carries tags, and a script builds a tag index that ranks memories by how many cues they match, without opening the memories themselves. `recall` then pulls the best matches into working memory, the way a cue brings a memory to mind. The `taskdag-run` skill shows the whole loop: learn something on one run, consolidate it, and recall it on the next.
+
+So this repo is my playground for AI routing, cost control, agent orchestration, harnesses, and memory systems. I built each piece to understand it.
+
 ## taskdag
 
 ```
