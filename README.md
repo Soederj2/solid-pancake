@@ -111,8 +111,6 @@ An agent following the skill would then run `--plan-only`, show you the cost, an
 python -m unittest      # offline: no API keys or network needed
 ```
 
-`package.json` pulls in [`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) for side experiments. taskdag doesn't need it.
-
 ## License
 
 [MIT](LICENSE)

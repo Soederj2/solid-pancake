@@ -7,10 +7,10 @@ from pathlib import Path
 from taskdag.executor import worst_case
 from taskdag.guardrails import check_no_secrets
 from taskdag.metrics import percentile
-from taskdag.models import MODELS, PRICING, Plan, Price, Subtask
+from taskdag.models import MODELS, MOST_EXPENSIVE_PRICE, PRICING, Plan, Price, Subtask
 from taskdag.planner import validate
 from taskdag.router import DEFAULT_ROUTE
-from taskdag.runtime import Budget, BudgetExceeded, Config, GuardrailFailed, Tracer
+from taskdag.runtime import Budget, BudgetExceeded, Config, GuardrailFailed, Tracer, estimate_tokens
 
 
 def plan(*tasks: tuple[str, list[str]]) -> Plan:
@@ -49,6 +49,20 @@ class Pricing(unittest.TestCase):
     def test_every_routable_model_is_priced(self):
         for spec in MODELS.values():
             self.assertIn(spec.id, PRICING)
+
+    def test_unknown_models_get_the_highest_price(self):
+        for price in PRICING.values():
+            self.assertGreaterEqual(MOST_EXPENSIVE_PRICE.cost(1000, 1000), price.cost(1000, 1000))
+
+
+class TokenEstimate(unittest.TestCase):
+    def test_ascii_is_about_two_chars_per_token(self):
+        self.assertEqual(estimate_tokens("a" * 100), 50 + 50)
+
+    def test_multibyte_text_counts_at_least_one_token_per_char(self):
+        for text in ("日本語のテキスト" * 10, "🙂" * 40, "Ünïcödé " * 20):
+            with self.subTest(text[:8]):
+                self.assertGreaterEqual(estimate_tokens(text) - 50, len(text))
 
 
 class BudgetCap(unittest.TestCase):

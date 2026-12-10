@@ -44,7 +44,7 @@ MODELS: dict[str, ModelSpec] = {
         "Deep reasoning. Hard debugging, system design, nuanced analysis, long careful outputs.",
         default=True,
     ),
-    # COMMENTING OUT DUE TO COST.
+    # Disabled by default: ~2.5x Opus pricing. Uncomment to let Jev route the hardest subtasks here.
     # "fable": ModelSpec(
     #     "claude-fable-5-1",
     #     "Most capable and most expensive. Only for the hardest open-ended research or reasoning.",
@@ -93,10 +93,17 @@ class Price:
 
 
 # Anthropic first-party list prices as of 2026-10. Covers every model this package can call,
-# whether or not it is in MODELS. Haiku cache-read rate is assumed at 0.1x input.
+# whether or not it is in MODELS, plus previous-generation models a refusal fallback may serve
+# from. Cache-read rates marked "assumed" are 0.1x input.
 PRICING: dict[str, Price] = {
-    "claude-haiku-5-5": Price(0.10, 0.50, 0.01, long_context=(100_000, 0.50, 2.50)),
+    "claude-haiku-5-5": Price(0.10, 0.50, 0.01, long_context=(100_000, 0.50, 2.50)),  # cache read assumed
     "claude-sonnet-5-5": Price(2.00, 10.00, 0.20),
     "claude-opus-5-5": Price(4.00, 20.00, 0.20),
     "claude-fable-5-1": Price(10.00, 50.00, 0.25),
+    # Possible fallback targets
+    "claude-sonnet-5": Price(2.00, 10.00, 0.20),  # cache read assumed
+    "claude-opus-5": Price(5.00, 25.00, 0.50),  # cache read assumed
+    "claude-opus-4-8": Price(5.00, 25.00, 0.50),  # cache read assumed
 }
+# Used for any serving model missing from PRICING, so an unknown model is never under-priced.
+MOST_EXPENSIVE_PRICE = max(PRICING.values(), key=lambda p: (p.output, p.input))

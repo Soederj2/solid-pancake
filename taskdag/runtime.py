@@ -9,7 +9,7 @@ from pathlib import Path
 
 import anthropic
 
-from .models import NO_FALLBACK_MODELS, PRICING
+from .models import MOST_EXPENSIVE_PRICE, NO_FALLBACK_MODELS, PRICING
 
 SCHEMA_OVERHEAD_TOKENS = 1000  # structured-output schema injected into the prompt
 
@@ -52,8 +52,15 @@ class CallFailed(RuntimeError):
 
 
 def estimate_tokens(text: str) -> int:
-    """Deliberately high estimate (~2 chars/token) so worst-case budgets err on the safe side."""
-    return math.ceil(len(text) / 2) + 50
+    """Deliberately high estimate so worst-case budgets err on the safe side.
+
+    ASCII is counted at ~2 chars/token. Every non-ASCII UTF-8 byte counts as a full token, which
+    keeps CJK, emoji, and other multi-byte text from being underestimated (a single such character
+    can be one or more tokens).
+    """
+    data = text.encode("utf-8")
+    ascii_chars = sum(1 for b in data if b < 0x80)
+    return math.ceil(ascii_chars / 2) + (len(data) - ascii_chars) + 50
 
 
 class Budget:
@@ -165,9 +172,11 @@ class Gateway:
             self.budget.settle(worst, 0.0, label)  # release the reservation; failed requests aren't billed
             raise
 
-        served_by = message.model if message.model in PRICING else model
+        # A refusal fallback can serve the request on another model. Price it at that model's rate,
+        # or at the most expensive known rate if we have no price for it.
+        served_by = message.model or model
         usage = message.usage
-        cost = PRICING[served_by].cost(
+        cost = PRICING.get(served_by, MOST_EXPENSIVE_PRICE).cost(
             usage.input_tokens,
             usage.output_tokens,
             usage.cache_read_input_tokens or 0,
