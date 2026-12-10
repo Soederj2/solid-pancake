@@ -19,11 +19,13 @@ Promote a fact only if **all** are true:
 
 How:
 1. Check `INDEX.md` for an existing entry; update it instead of duplicating.
-2. Otherwise copy `_template.md` to `<slug>.md`, one fact per file.
-3. Add `tags: [...]` to the frontmatter: 2–5 lowercase kebab-case tags. Reuse existing tags from `memory/TAGS.md` before inventing new ones (`python`, not `py`).
-4. Add one line to `INDEX.md`: `- [Title](slug.md) — hook #tag1 #tag2`.
-5. Rebuild the tag index: `python agent/scripts/memory_index.py build`.
+2. Otherwise copy `_template.md` to `<slug>.md`, one fact per file. Don't use the `example-` prefix; it is reserved for tracked demo files.
+3. Fill in `name` and `description` (the description becomes the entry's hook in `INDEX.md`).
+4. Add `tags: [...]` to the frontmatter: 2–5 lowercase kebab-case tags. Reuse existing tags from `memory/TAGS.md` before inventing new ones (`python`, not `py`).
+5. Rebuild both indexes: `python agent/scripts/memory_index.py build`. This regenerates `ltm/INDEX.md` and `TAGS.md`; never edit them by hand.
 6. Convert relative dates ("next week") to absolute dates.
+
+Privacy: LTM and episodic entries are gitignored (except `example-*` demos), so personal facts stay on this machine.
 
 LTM types: `user` (who they are, preferences), `feedback` (how to work, with the reason), `project` (goals, constraints, deadlines), `reference` (links to external resources).
 
@@ -37,5 +39,5 @@ LTM types: `user` (who they are, preferences), `feedback` (how to work, with the
 - Never edit past episodes; add a new one instead.
 
 ## Pruning
-- Delete LTM entries that turn out to be wrong, and remove their INDEX line.
+- Delete LTM entries that turn out to be wrong, then run `build`.
 - Clear `stm/current.md` at shutdown.

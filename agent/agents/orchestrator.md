@@ -4,7 +4,7 @@ description: Default agent. Breaks a request into steps, delegates to specialist
 type: agent
 model: default
 tools: [read, write, shell, search]
-skills: [memory-management]
+skills: [memory-management, taskdag-run]
 ---
 
 # Orchestrator

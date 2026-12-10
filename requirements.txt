@@ -1,3 +1,8 @@
-anthropic
-typesafe-sdk
-python-dotenv
+# Python 3.11+ (asyncio.TaskGroup / ExceptionGroup)
+anthropic>=1.17.0
+pydantic>=2.14
+python-dotenv>=1.2
+
+# Optional: Jev routing via TypeSafe (https://typesafe.ai).
+# Without it (or without TYPESAFE_API_KEY), every subtask uses the default route.
+typesafe-sdk>=0.7.5

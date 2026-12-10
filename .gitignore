@@ -1,14 +1,44 @@
+# Python / Node
 .venv/
 __pycache__/
-node_modules
+*.pyc
+node_modules/
 
-# Agent short-term memory (session-scoped)
+# OS / editor
+.DS_Store
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# taskdag traces (contain prompts and model outputs)
+runs/
+
+# Claude Code per-user files
+.claude/settings.local.json
+CLAUDE.local.md
+
+# ── Agent memory ──────────────────────────────────────────────
+# Memory is personal. Only templates, READMEs, and `example-*` demo
+# files are tracked; anything you add yourself stays local.
+
+# Short-term memory (session-scoped)
 agent/memory/stm/*
 !agent/memory/stm/README.md
 !agent/memory/stm/_template.md
 
-# Secrets
-.env
+# Long-term memory
+agent/memory/ltm/*
+!agent/memory/ltm/README.md
+!agent/memory/ltm/_template.md
+!agent/memory/ltm/example-*.md
 
-# taskdag traces
-runs/
+# Episodic memory
+agent/memory/episodic/*
+!agent/memory/episodic/README.md
+!agent/memory/episodic/_template.md
+!agent/memory/episodic/example-*.md
+
+# Generated from memory files by agent/scripts/memory_index.py build
+agent/memory/TAGS.md

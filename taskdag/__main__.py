@@ -112,7 +112,17 @@ async def run(args: argparse.Namespace, config: Config, gw: Gateway) -> int:
     return 0 if all(r.status == "ok" for r in results.values()) else 1
 
 
+def load_env_file() -> None:
+    """Load API keys from the nearest .env if python-dotenv is installed. Real env vars take precedence."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv()
+
+
 async def main() -> int:
+    load_env_file()
     args, config = parse_args()
     tracer = Tracer(config.trace_dir)
     budget = Budget(config.budget_usd)

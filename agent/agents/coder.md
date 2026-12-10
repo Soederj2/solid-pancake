@@ -17,7 +17,7 @@ A focused implementer that receives a scoped task from the orchestrator.
 
 ## Responsibilities
 - Read the relevant files before editing.
-- Run tests (`python test.py`, `npm test` if present) after changes.
+- Run tests (`python -m unittest`) after changes.
 - Record non-obvious findings in STM for the orchestrator to promote.
 
 ## Out of scope

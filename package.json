@@ -1,4 +1,6 @@
 {
+  "name": "solid-pancake",
+  "private": true,
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.3.0"
   }
